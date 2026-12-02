@@ -1,0 +1,7 @@
+**/target/
+**/.git/
+**/.idea/
+**/.vscode/
+**/*.iml
+**/node_modules/
+infrastructure/.env
