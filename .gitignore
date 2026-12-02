@@ -1,0 +1,30 @@
+# Maven build output
+target/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+# IDE files
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.classpath
+*.project
+*.settings/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment — never commit real secrets
+infrastructure/.env
+
+# JMeter results
+load-tests/results.jtl
+load-tests/report/
+
+# Logs
+*.log
+logs/
