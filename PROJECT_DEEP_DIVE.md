@@ -10,39 +10,47 @@
 1. [What the project is](#1-what-the-project-is)
 2. [Repository layout](#2-repository-layout)
 3. [Technology stack](#3-technology-stack)
-4. [The event-driven architecture](#4-the-event-driven-architecture)
-   - 4.1 [The three topics and their consumer groups](#41-the-three-topics-and-their-consumer-groups)
-   - 4.2 [Event envelope and the shared contracts module](#42-event-envelope-and-the-shared-contracts-module)
-   - 4.3 [The full happy-path and rejection-path flows](#43-the-full-happy-path-and-rejection-path-flows)
-5. [Order Service (port 8081)](#5-order-service-port-8081)
-   - 5.1 [Package structure](#51-package-structure)
-   - 5.2 [REST API](#52-rest-api)
-   - 5.3 [Domain model and database schema](#53-domain-model-and-database-schema)
-   - 5.4 [OrderService — the core logic](#54-orderservice--the-core-logic)
-   - 5.5 [Kafka consumer](#55-kafka-consumer)
-   - 5.6 [Kafka producer configuration](#56-kafka-producer-configuration)
-   - 5.7 [Error handler and DLQ](#57-error-handler-and-dlq)
-6. [Inventory Service (port 8082)](#6-inventory-service-port-8082)
-   - 6.1 [Database schema](#61-database-schema)
-   - 6.2 [InventoryService — atomic reservation](#62-inventoryservice--atomic-reservation)
-   - 6.3 [Kafka consumer](#63-kafka-consumer)
-7. [Notification Service (port 8083)](#7-notification-service-port-8083)
+4. [System design diagrams](#4-system-design-diagrams)
+   - 4.1 [High-level architecture](#41-high-level-architecture)
+   - 4.2 [Order lifecycle — state machine](#42-order-lifecycle--state-machine)
+   - 4.3 [Happy path — sequence diagram](#43-happy-path--sequence-diagram)
+   - 4.4 [Rejection path — sequence diagram](#44-rejection-path--sequence-diagram)
+   - 4.5 [Transactional outbox flow](#45-transactional-outbox-flow)
+   - 4.6 [Idempotent consumer flow](#46-idempotent-consumer-flow)
+   - 4.7 [Docker Compose infrastructure](#47-docker-compose-infrastructure)
+5. [The event-driven architecture](#5-the-event-driven-architecture)
+   - 5.1 [The three topics and their consumer groups](#51-the-three-topics-and-their-consumer-groups)
+   - 5.2 [Event envelope and the shared contracts module](#52-event-envelope-and-the-shared-contracts-module)
+   - 5.3 [The full happy-path and rejection-path flows](#53-the-full-happy-path-and-rejection-path-flows)
+6. [Order Service (port 8081)](#6-order-service-port-8081)
+   - 6.1 [Package structure](#61-package-structure)
+   - 6.2 [REST API](#62-rest-api)
+   - 6.3 [Domain model and database schema](#63-domain-model-and-database-schema)
+   - 6.4 [OrderService — the core logic](#64-orderservice--the-core-logic)
+   - 6.5 [Kafka consumer](#65-kafka-consumer)
+   - 6.6 [Kafka producer configuration](#66-kafka-producer-configuration)
+   - 6.7 [Error handler and DLQ](#67-error-handler-and-dlq)
+7. [Inventory Service (port 8082)](#7-inventory-service-port-8082)
    - 7.1 [Database schema](#71-database-schema)
-   - 7.2 [NotificationService](#72-notificationservice)
-8. [Reliability patterns (applied across all services)](#8-reliability-patterns-applied-across-all-services)
-   - 8.1 [Transactional outbox](#81-transactional-outbox)
-   - 8.2 [Idempotency](#82-idempotency)
-   - 8.3 [Atomic stock reservation](#83-atomic-stock-reservation)
-   - 8.4 [Retries and dead letter queues](#84-retries-and-dead-letter-queues)
-9. [Kafka configuration in depth](#9-kafka-configuration-in-depth)
-10. [Observability — metrics, logs, dashboards](#10-observability--metrics-logs-dashboards)
-11. [Infrastructure and Docker Compose](#11-infrastructure-and-docker-compose)
-12. [Running the project locally](#12-running-the-project-locally)
-13. [Testing strategy](#13-testing-strategy)
-14. [CI pipeline](#14-ci-pipeline)
-15. [Architecture decision records](#15-architecture-decision-records)
-16. [Known limitations and roadmap](#16-known-limitations-and-roadmap)
-17. [Quick-reference cheat-sheet](#17-quick-reference-cheat-sheet)
+   - 7.2 [InventoryService — atomic reservation](#72-inventoryservice--atomic-reservation)
+   - 7.3 [Kafka consumer](#73-kafka-consumer)
+8. [Notification Service (port 8083)](#8-notification-service-port-8083)
+   - 8.1 [Database schema](#81-database-schema)
+   - 8.2 [NotificationService](#82-notificationservice)
+9. [Reliability patterns (applied across all services)](#9-reliability-patterns-applied-across-all-services)
+   - 9.1 [Transactional outbox](#91-transactional-outbox)
+   - 9.2 [Idempotency](#92-idempotency)
+   - 9.3 [Atomic stock reservation](#93-atomic-stock-reservation)
+   - 9.4 [Retries and dead letter queues](#94-retries-and-dead-letter-queues)
+10. [Kafka configuration in depth](#10-kafka-configuration-in-depth)
+11. [Observability — metrics, logs, dashboards](#11-observability--metrics-logs-dashboards)
+12. [Infrastructure and Docker Compose](#12-infrastructure-and-docker-compose)
+13. [Running the project locally](#13-running-the-project-locally)
+14. [Testing strategy](#14-testing-strategy)
+15. [CI pipeline](#15-ci-pipeline)
+16. [Architecture decision records](#16-architecture-decision-records)
+17. [Known limitations and roadmap](#17-known-limitations-and-roadmap)
+18. [Quick-reference cheat-sheet](#18-quick-reference-cheat-sheet)
 
 ---
 
@@ -159,9 +167,285 @@ The parent `pom.xml` defines four Maven modules: `event-contracts`, `order-servi
 
 ---
 
-## 4. The event-driven architecture
+## 4. System design diagrams
 
-### 4.1 The three topics and their consumer groups
+> All diagrams are written in Mermaid and render natively on GitHub.
+
+### 4.1 High-level architecture
+
+Three services communicate only through Kafka. Each owns its own database. Dead-letter queues catch permanently-failed messages without blocking consumers.
+
+```mermaid
+graph TB
+    Client(["👤 Client"])
+
+    subgraph OS_BOX["Order Service · :8081"]
+        OC["REST Controller"]
+        OS_SVC["OrderService"]
+        OP["OutboxPublisher ⏱ 500ms"]
+        OK["OrderEventConsumer\norder-status-group"]
+        ODB[("orders DB · :5433")]
+    end
+
+    subgraph KAFKA["Kafka Broker · :9092"]
+        T1["📨 orders.created"]
+        T2["📨 inventory.reserved"]
+        T3["📨 inventory.rejected"]
+        D1["☠ orders.created.dlq"]
+        D2["☠ inventory.reserved.dlq"]
+        D3["☠ inventory.rejected.dlq"]
+    end
+
+    subgraph IS_BOX["Inventory Service · :8082"]
+        IC["OrderCreatedConsumer\ninventory-group"]
+        IS_SVC["InventoryService\nNESTED tx"]
+        IP["OutboxPublisher ⏱ 500ms"]
+        IDB[("inventory DB · :5434")]
+    end
+
+    subgraph NS_BOX["Notification Service · :8083"]
+        NC["InventoryResultConsumer\nnotification-group"]
+        NS_SVC["NotificationService"]
+        NDB[("notification DB · :5435")]
+    end
+
+    subgraph OBS["Observability"]
+        PR["Prometheus · :9090"]
+        GR["Grafana · :3000"]
+        KU["Kafka UI · :8080"]
+    end
+
+    Client -->|"POST /api/v1/orders"| OC
+    Client -->|"GET /api/v1/orders/id"| OC
+    OC --> OS_SVC
+    OS_SVC -->|"1 transaction"| ODB
+    OP -->|"SKIP LOCKED"| ODB
+    OP -->|produce| T1
+
+    T1 -->|consume| IC
+    IC --> IS_SVC
+    IS_SVC -->|"savepoint"| IDB
+    IP -->|poll| IDB
+    IP -->|produce| T2
+    IP -->|produce| T3
+
+    T2 -->|consume| OK
+    T3 -->|consume| OK
+    OK -->|"UPDATE WHERE PENDING"| ODB
+
+    T2 -->|consume| NC
+    T3 -->|consume| NC
+    NC --> NS_SVC
+    NS_SVC --> NDB
+
+    T1 -.->|"perm failure"| D1
+    T2 -.->|"perm failure"| D2
+    T3 -.->|"perm failure"| D3
+
+    PR -.->|"scrape /actuator/prometheus"| OC
+    PR -.->|scrape| IC
+    PR -.->|scrape| NC
+    GR --> PR
+    KU -.->|inspect| T1
+```
+
+---
+
+### 4.2 Order lifecycle — state machine
+
+An order enters `PENDING` the moment it is accepted. Every status update is guarded by `WHERE status = 'PENDING'`, so a late or replayed event cannot overwrite a final state.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> PENDING : POST /api/v1/orders\nsaved + outbox written
+
+    PENDING --> CONFIRMED : InventoryReserved received\nUPDATE WHERE status=PENDING
+    PENDING --> REJECTED  : InventoryRejected received\nUPDATE WHERE status=PENDING
+
+    CONFIRMED --> [*] : final — no further change
+    REJECTED  --> [*] : final — no further change
+
+    note right of CONFIRMED
+        A duplicate event hits the WHERE
+        clause, finds 0 rows, and exits
+        safely without changing anything.
+    end note
+```
+
+---
+
+### 4.3 Happy path — sequence diagram
+
+The client gets `202 Accepted` immediately and polls until the status is final. If Inventory Service is down, the order waits in Kafka and processes after restart.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client
+    participant OS  as Order Service
+    participant ODB as orders DB
+    participant K   as Kafka
+    participant IS  as Inventory Service
+    participant IDB as inventory DB
+    participant NS  as Notification Service
+
+    Client->>+OS: POST /api/v1/orders
+    OS->>ODB: BEGIN TX · INSERT orders(PENDING) · INSERT outbox(PENDING) · COMMIT
+    OS-->>-Client: 202 Accepted · orderId · status=PENDING
+
+    Note over OS,ODB: OutboxPublisher wakes every 500ms
+    OS->>ODB: SELECT outbox PENDING FOR UPDATE SKIP LOCKED
+    OS->>K: produce → orders.created  key=orderId
+    OS->>ODB: UPDATE outbox SET status=PUBLISHED
+
+    K->>+IS: consume orders.created  (inventory-group)
+    IS->>IDB: BEGIN TX · INSERT processed_events · SAVEPOINT
+    IS->>IDB: UPDATE inventory SET qty=qty-N WHERE qty>=N  (sorted by productId)
+    IS->>IDB: INSERT reservations · INSERT outbox(InventoryReserved) · COMMIT
+    IS->>K: produce → inventory.reserved
+    deactivate IS
+
+    par order-status-group
+        K->>+OS: consume inventory.reserved
+        OS->>ODB: INSERT processed_events · UPDATE orders SET status=CONFIRMED WHERE status=PENDING
+        deactivate OS
+    and notification-group
+        K->>+NS: consume inventory.reserved
+        NS->>NS: log "Order X confirmed; 2×p-100 for c-1001"
+        NS->>NS: INSERT notifications(CONFIRMATION)
+        deactivate NS
+    end
+
+    Client->>OS: GET /api/v1/orders/{orderId}
+    OS-->>Client: 200 · status=CONFIRMED
+```
+
+---
+
+### 4.4 Rejection path — sequence diagram
+
+The savepoint rolls back partial stock decrements atomically. The outer transaction still commits the idempotency marker and the rejection outbox record.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client
+    participant OS  as Order Service
+    participant ODB as orders DB
+    participant K   as Kafka
+    participant IS  as Inventory Service
+    participant IDB as inventory DB
+    participant NS  as Notification Service
+
+    Client->>+OS: POST /api/v1/orders  items=[{p-200, qty:1}]
+    OS->>ODB: INSERT orders(PENDING) + outbox
+    OS-->>-Client: 202 Accepted
+    OS->>K: produce → orders.created
+
+    K->>+IS: consume orders.created
+    IS->>IDB: BEGIN TX · INSERT processed_events · SAVEPOINT
+    IS->>IDB: UPDATE inventory WHERE qty>=1 → 0 rows  (p-200 stock=0)
+    IS->>IDB: ROLLBACK TO SAVEPOINT  ← partial decrements undone
+    IS->>IDB: INSERT outbox(InventoryRejected, INSUFFICIENT_STOCK) · COMMIT
+    IS->>K: produce → inventory.rejected
+    deactivate IS
+
+    par order-status-group
+        K->>OS: consume inventory.rejected
+        OS->>ODB: UPDATE orders SET status=REJECTED WHERE status=PENDING
+    and notification-group
+        K->>NS: consume inventory.rejected
+        NS->>NS: log "Order X rejected: INSUFFICIENT_STOCK"
+        NS->>NS: INSERT notifications(REJECTION)
+    end
+
+    Client->>OS: GET /api/v1/orders/{orderId}
+    OS-->>Client: 200 · status=REJECTED · reason=INSUFFICIENT_STOCK
+```
+
+---
+
+### 4.5 Transactional outbox flow
+
+The business change and the outbox row commit together. If the publisher crashes after sending but before marking `PUBLISHED`, the message is re-sent — safe because consumers are idempotent.
+
+```mermaid
+flowchart LR
+    subgraph TX["One Database Transaction"]
+        A["INSERT orders\nstatus=PENDING"] --> B["INSERT outbox_events\nstatus=PENDING\npayload=JSON"]
+    end
+
+    B --> C{"Commit\nsucceeds?"}
+    C -->|yes| D["OutboxPublisher\npoll every 500ms\nFOR UPDATE SKIP LOCKED"]
+    C -->|no| E["Both rows rolled back\nNo orphaned event ✓"]
+
+    D --> F["kafkaTemplate.send()\ntopic · key · payload"]
+    F --> G{"Kafka ack?"}
+    G -->|success| H["UPDATE outbox\nSET status=PUBLISHED"]
+    G -->|failure| I["Leave PENDING\nRetry next 500ms cycle"]
+```
+
+---
+
+### 4.6 Idempotent consumer flow
+
+`ON CONFLICT DO NOTHING` on `processed_events` turns a duplicate delivery into a safe no-op. The marker and the business change commit in the same transaction so they cannot get out of sync.
+
+```mermaid
+flowchart TD
+    A["Message arrives\neventId = X"] --> B["BEGIN TRANSACTION"]
+    B --> C["INSERT processed_events\nON CONFLICT DO NOTHING"]
+    C --> D{"Rows inserted?"}
+
+    D -->|"0 — duplicate"| E["Log · return early\nCommit empty TX\nOffset committed ✓"]
+    D -->|"1 — first time"| F["Apply business logic"]
+    F --> G["Write outbox event\nif publishing needed"]
+    G --> H["COMMIT marker + change\nOffset committed ✓"]
+```
+
+---
+
+### 4.7 Docker Compose infrastructure
+
+All app services wait for `condition: service_healthy` on Kafka and their database before starting.
+
+```mermaid
+graph TB
+    subgraph NET["orderflow-network (bridge)"]
+        KF["kafka\napache/kafka:3.8.0\nKRaft · no ZooKeeper · :9092"]
+        KU["kafka-ui\nprovectuslabs/kafka-ui:v0.7.2 · :8080"]
+
+        ODB["order-db\npostgres:16.3 · :5433"]
+        IDB["inventory-db\npostgres:16.3 · :5434"]
+        NDB["notification-db\npostgres:16.3 · :5435"]
+
+        OS["order-service\ntemurin:21-jre-alpine · :8081"]
+        IS["inventory-service\ntemurin:21-jre-alpine · :8082"]
+        NS["notification-service\ntemurin:21-jre-alpine · :8083"]
+
+        PR["prometheus\nprom/prometheus:v2.54.0 · :9090"]
+        GR["grafana\ngrafana/grafana:11.2.0 · :3000"]
+    end
+
+    OS -->|"depends_on healthy"| KF
+    OS -->|"depends_on healthy"| ODB
+    IS -->|"depends_on healthy"| KF
+    IS -->|"depends_on healthy"| IDB
+    NS -->|"depends_on healthy"| KF
+    NS -->|"depends_on healthy"| NDB
+    KU -->|"depends_on healthy"| KF
+    GR --> PR
+    PR -.->|"scrape :8081"| OS
+    PR -.->|"scrape :8082"| IS
+    PR -.->|"scrape :8083"| NS
+```
+
+---
+
+## 5. The event-driven architecture
+
+### 5.1 The three topics and their consumer groups
 
 ```
 ┌──────────────────┐   orders.created     ┌──────────────────────┐
@@ -196,7 +480,7 @@ The parent `pom.xml` defines four Maven modules: `event-contracts`, `order-servi
 
 **Local topic configuration:** 3 partitions, replication factor 1 (single-broker dev setup), 7-day retention, auto-create enabled.
 
-### 4.2 Event envelope and the shared contracts module
+### 5.2 Event envelope and the shared contracts module
 
 All three event types are Java `record`s in `event-contracts/src/main/java/com/orderflow/contracts/`. Every record is annotated `@JsonIgnoreProperties(ignoreUnknown = true)` so a consumer tolerates extra fields added in future versions.
 
@@ -253,7 +537,7 @@ All three event types are Java `record`s in `event-contracts/src/main/java/com/o
 
 `customerId` is duplicated in result events deliberately so Notification Service never needs to query Order Service.
 
-### 4.3 The full happy-path and rejection-path flows
+### 5.3 The full happy-path and rejection-path flows
 
 **Happy path (stock available):**
 
@@ -314,9 +598,9 @@ Client → GET /api/v1/orders/{orderId}  → returns status=REJECTED
 
 ---
 
-## 5. Order Service (port 8081)
+## 6. Order Service (port 8081)
 
-### 5.1 Package structure
+### 6.1 Package structure
 
 ```
 com.orderflow.order
@@ -352,7 +636,7 @@ com.orderflow.order
     └── OrderService.java              ← All business logic
 ```
 
-### 5.2 REST API
+### 6.2 REST API
 
 **Base path:** `/api/v1/orders`
 
@@ -395,7 +679,7 @@ HTTP status mapping: 400 for validation, 404 for unknown order, 409 for idempote
 
 **Swagger UI:** `http://localhost:8081/swagger-ui.html`
 
-### 5.3 Domain model and database schema
+### 6.3 Domain model and database schema
 
 **`Order` entity (`orders` table):**
 
@@ -452,7 +736,7 @@ CREATE TABLE processed_events (
 
 **Indexes:** `idx_orders_status_created ON orders(status, created_at)` for the `GET /orders?status=` query.
 
-### 5.4 OrderService — the core logic
+### 6.4 OrderService — the core logic
 
 `OrderService` is a `@Service @Transactional` bean. The key methods:
 
@@ -478,7 +762,7 @@ CREATE TABLE processed_events (
 
 **In-memory timer tracking:** `ConcurrentHashMap<UUID, Timer.Sample> timerSamples` maps each `orderId` to its start time. When the order reaches a final status, `stopTimer()` records the duration in the `order_processing_seconds` Micrometer timer. This map is in-memory, so it resets on restart — it is a monitoring convenience, not a correctness mechanism.
 
-### 5.5 Kafka consumer
+### 6.5 Kafka consumer
 
 `OrderEventConsumer` holds two `@KafkaListener` methods:
 
@@ -492,7 +776,7 @@ public void consumeInventoryRejected(InventoryRejected event) { ... }
 
 Both log the event and delegate to `OrderService`. The container factory is `kafkaListenerContainerFactory` from `KafkaConfig`, which runs with 3 concurrent threads (one per partition) and `AckMode.RECORD` (commit offset after each record).
 
-### 5.6 Kafka producer configuration
+### 6.6 Kafka producer configuration
 
 From `KafkaConfig`:
 
@@ -509,7 +793,7 @@ Consumer settings:
 - `auto.offset.reset=earliest` — a new consumer group reads from the beginning
 - `ErrorHandlingDeserializer` wraps `JsonDeserializer` — a malformed JSON payload becomes a handled `DeserializationException` (non-retryable, goes to DLQ) instead of blocking the partition
 
-### 5.7 Error handler and DLQ
+### 6.7 Error handler and DLQ
 
 `ErrorHandlerConfig` wires a `DefaultErrorHandler` into the container factory after the factory bean is created (`@Autowired` post-configure):
 
@@ -535,9 +819,9 @@ handler.addNotRetryableExceptions(
 
 ---
 
-## 6. Inventory Service (port 8082)
+## 7. Inventory Service (port 8082)
 
-### 6.1 Database schema
+### 7.1 Database schema
 
 **`inventory` table:**
 ```sql
@@ -579,7 +863,7 @@ CREATE TABLE reservation_items (
 
 **`outbox_events` and `processed_events`:** same shape as in Order Service.
 
-### 6.2 InventoryService — atomic reservation
+### 7.2 InventoryService — atomic reservation
 
 This is the most critical piece of logic in the system.
 
@@ -606,7 +890,7 @@ This is the most critical piece of logic in the system.
 
 **The `reservations.order_id UNIQUE` constraint** is a secondary safety net: even if a bug bypasses the idempotency check, a second reservation for the same order will fail at the database constraint level.
 
-### 6.3 Kafka consumer
+### 7.3 Kafka consumer
 
 `OrderCreatedConsumer` receives a raw `ConsumerRecord<String, String>` and deserializes it manually with `ObjectMapper`:
 
@@ -622,9 +906,9 @@ This raw approach gives full control over deserialization errors and logging.
 
 ---
 
-## 7. Notification Service (port 8083)
+## 8. Notification Service (port 8083)
 
-### 7.1 Database schema
+### 8.1 Database schema
 
 ```sql
 CREATE TABLE notifications (
@@ -643,7 +927,7 @@ CREATE TABLE processed_events (
 );
 ```
 
-### 7.2 NotificationService
+### 8.2 NotificationService
 
 `NotificationService` has two methods, both `@Transactional`:
 
@@ -660,9 +944,9 @@ Same flow with `type=REJECTION`, log at WARN level, message: `"Order X rejected:
 
 ---
 
-## 8. Reliability patterns (applied across all services)
+## 9. Reliability patterns (applied across all services)
 
-### 8.1 Transactional outbox
+### 9.1 Transactional outbox
 
 **Problem:** Saving to the database and publishing to Kafka are two separate systems. If the app commits the order and then crashes before publishing to Kafka, the order is stuck — the inventory never hears about it.
 
@@ -686,7 +970,7 @@ If the publisher sends the message but crashes before marking the row `PUBLISHED
 
 **Publisher code** (`OutboxPublisher`): runs as `@Scheduled(fixedDelay = 500)` with `@Transactional`. Logs at DEBUG, leaves a row as `PENDING` on send failure (will retry on the next cycle).
 
-### 8.2 Idempotency
+### 9.2 Idempotency
 
 **Problem:** Kafka delivers each message *at least once*. A service can receive the same `eventId` twice — after a restart, after a rebalance, or because the outbox republished.
 
@@ -707,7 +991,7 @@ The primary key on `processed_events` also protects against two threads processi
 - `UPDATE orders WHERE status = 'PENDING'` — a final status cannot be overwritten
 - `Idempotency-Key` header on the HTTP POST — client-side retry deduplication
 
-### 8.3 Atomic stock reservation
+### 9.3 Atomic stock reservation
 
 **Problem:** Two concurrent orders for the last unit of `p-100` could both read `available_quantity = 1`, both decide "enough stock", and both succeed — overselling.
 
@@ -728,7 +1012,7 @@ This is atomic at the database level. No read-then-write race condition is possi
 
 **Database-level safety net:** `CHECK (available_quantity >= 0)` on the `inventory` table means even a buggy code path cannot produce a negative quantity.
 
-### 8.4 Retries and dead letter queues
+### 9.4 Retries and dead letter queues
 
 Failure types handled differently:
 
@@ -742,7 +1026,7 @@ The DLQ record preserves the original Kafka partition and adds diagnostic header
 
 ---
 
-## 9. Kafka configuration in depth
+## 10. Kafka configuration in depth
 
 All three services configure Kafka the same way (each has its own `KafkaConfig.java`):
 
@@ -764,7 +1048,7 @@ All three services configure Kafka the same way (each has its own `KafkaConfig.j
 
 ---
 
-## 10. Observability — metrics, logs, dashboards
+## 11. Observability — metrics, logs, dashboards
 
 ### Metrics (Micrometer → Prometheus → Grafana)
 
@@ -805,7 +1089,7 @@ Exposed on all services: `health`, `info`, `prometheus`, `metrics`. Health shows
 
 ---
 
-## 11. Infrastructure and Docker Compose
+## 12. Infrastructure and Docker Compose
 
 **All containers:**
 
@@ -850,7 +1134,7 @@ GF_SECURITY_ADMIN_PASSWORD=admin
 
 ---
 
-## 12. Running the project locally
+## 13. Running the project locally
 
 ```bash
 # 1. Copy the .env file — REQUIRED; docker-compose.yml reads from it
@@ -896,7 +1180,7 @@ curl -i -X POST http://localhost:8081/api/v1/orders \
 
 ---
 
-## 13. Testing strategy
+## 14. Testing strategy
 
 **Unit tests** (JUnit 5 + Mockito): test validation logic, status transition rules, reservation rules, and idempotency logic in isolation, with mocked repositories.
 
@@ -931,7 +1215,7 @@ mvn verify -pl order-service
 
 ---
 
-## 14. CI pipeline
+## 15. CI pipeline
 
 `.github/workflows/ci.yml` runs on push or pull request to `main` or `develop`:
 
@@ -943,7 +1227,7 @@ mvn verify -pl order-service
 
 ---
 
-## 15. Architecture decision records
+## 16. Architecture decision records
 
 **ADR 001 — Use Kafka for inter-service communication** (`docs/adr/001-kafka-over-http.md`)
 
@@ -959,7 +1243,7 @@ mvn verify -pl order-service
 
 ---
 
-## 16. Known limitations and roadmap
+## 17. Known limitations and roadmap
 
 **Current limitations:**
 
@@ -987,7 +1271,7 @@ mvn verify -pl order-service
 
 ---
 
-## 17. Quick-reference cheat-sheet
+## 18. Quick-reference cheat-sheet
 
 ### Ports
 
