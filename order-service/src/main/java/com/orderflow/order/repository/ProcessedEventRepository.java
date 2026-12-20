@@ -3,6 +3,7 @@ package com.orderflow.order.repository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -24,7 +25,7 @@ public class ProcessedEventRepository {
     public boolean tryInsert(UUID eventId) {
         int rows = jdbcTemplate.update(
                 "INSERT INTO processed_events (event_id, processed_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
-                eventId.toString(), Instant.now());
+                eventId.toString(), Timestamp.from(Instant.now()));
         return rows > 0;
     }
 }

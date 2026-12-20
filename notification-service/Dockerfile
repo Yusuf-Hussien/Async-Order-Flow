@@ -3,7 +3,7 @@ FROM eclipse-temurin:21-jdk-alpine AS builder
 
 # Install Maven
 RUN apk add --no-cache curl && \
-    curl -fsSL https://downloads.apache.org/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz \
+    curl -fsSL https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz \
          | tar xz -C /opt && \
     ln -s /opt/apache-maven-3.9.9/bin/mvn /usr/local/bin/mvn
 

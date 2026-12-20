@@ -2,7 +2,6 @@ package com.orderflow.order.kafka;
 
 import org.apache.kafka.common.TopicPartition;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -21,7 +20,7 @@ public class ErrorHandlerConfig {
      */
     @Autowired
     public void configureErrorHandler(
-            ConcurrentKafkaListenerContainerFactory<String, Object> kafkaListenerContainerFactory,
+            ConcurrentKafkaListenerContainerFactory<String, String> kafkaListenerContainerFactory,
             KafkaTemplate<String, Object> template) {
 
         var recoverer = new DeadLetterPublishingRecoverer(template,
