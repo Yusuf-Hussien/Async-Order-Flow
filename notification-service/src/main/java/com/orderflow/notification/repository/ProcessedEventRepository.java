@@ -1,5 +1,6 @@
 package com.orderflow.notification.repository;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,7 +20,7 @@ public class ProcessedEventRepository {
         jdbcTemplate.update(
             "INSERT INTO processed_events (event_id, processed_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
             eventId.toString(),
-            Instant.now());
+            Timestamp.from(Instant.now()));
     return rows > 0;
   }
 }
