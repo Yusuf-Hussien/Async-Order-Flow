@@ -1,0 +1,34 @@
+services:
+  localstack:
+    image: localstack/localstack:3.8.1
+    container_name: orderflow-localstack
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: ec2,iam,s3,ssm,logs,cloudwatch,sts,ecr,ecs,sns
+      DEBUG: ${LOCALSTACK_DEBUG:-0}
+      PERSISTENCE: "1"
+      DOCKER_HOST: unix:///var/run/docker.sock
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    volumes:
+      - localstack-data:/var/lib/localstack
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./init-scripts:/etc/localstack/init/ready.d
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:4566/_localstack/health | grep -q '\"s3\": *\"available\"'"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+    networks:
+      - orderflow-network
+
+volumes:
+  localstack-data:
+
+networks:
+  orderflow-network:
+    external: true
+    name: infrastructure_orderflow-network

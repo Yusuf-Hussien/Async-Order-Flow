@@ -38,6 +38,19 @@ curl -i -X POST http://localhost:8081/api/v1/orders \
   -d '{"customerId":"c-1002","items":[{"productId":"p-200","quantity":1}]}'
 ```
 
+## Infrastructure as code and LocalStack
+
+The existing Compose stack remains the local runtime for the Spring services,
+Kafka, and PostgreSQL. LocalStack runs as a separate sidecar and Terraform
+manages the AWS-shaped networking, ECS, IAM, ECR, SSM, SNS, and CloudWatch resources.
+LocalStack Community does not provide production MSK/RDS data planes, so local
+Terraform uses the Kafka and PostgreSQL containers for those endpoints.
+
+See [the LocalStack and Terraform guide](infrastructure/localstack/README.md)
+for prerequisites, startup, plan/apply, and teardown commands. Production
+resources are defined separately; applying them creates real AWS resources and
+may incur charges.
+
 ## URLs
 
 | Service | URL |
@@ -81,6 +94,8 @@ async-order-processing/
 ├── infrastructure/
 │   ├── docker-compose.yml
 │   ├── .env.example
+│   ├── localstack/             (LocalStack sidecar and local workflow)
+│   ├── terraform/              (AWS infrastructure modules and environments)
 │   └── monitoring/             (Prometheus, Grafana)
 ├── load-tests/                 (JMeter plans)
 ├── docs/adr/                   (Architecture Decision Records)

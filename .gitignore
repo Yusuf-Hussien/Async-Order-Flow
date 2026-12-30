@@ -21,6 +21,12 @@ Thumbs.db
 # Environment — never commit real secrets
 infrastructure/.env
 
+# Terraform
+infrastructure/terraform/.terraform/
+infrastructure/terraform/*.tfstate
+infrastructure/terraform/*.tfstate.*
+infrastructure/terraform/crash.log
+
 # JMeter results
 load-tests/results.jtl
 load-tests/report/
